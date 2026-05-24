@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>量子全息手势控制终端</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+        
+        body {
+            font-family: 'Share Tech Mono', monospace, "Microsoft YaHei";
+            background: radial-gradient(circle at center, #020308 0%, #000000 100%);
+            color: #38bdf8;
+            overflow: hidden;
+        }
+
+        /* 极致科幻全息框 */
+        .cyber-panel {
+            background: rgba(4, 7, 20, 0.85);
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            box-shadow: 
+                0 0 20px rgba(0, 0, 0, 0.8),
+                inset 0 0 15px rgba(56, 189, 248, 0.08);
+            backdrop-filter: blur(12px);
+            position: relative;
+        }
+
+        .cyber-panel::before {
+            content: '';
+            position: absolute;
+            top: -1px; left: -1px; width: 10px; height: 10px;
+            border-top: 2px solid #38bdf8; border-left: 2px solid #38bdf8;
+        }
+        .cyber-panel::after {
+            content: '';
+            position: absolute;
+            bottom: -1px; right: -1px; width: 10px; height: 10px;
+            border-bottom: 2px solid #38bdf8; border-right: 2px solid #38bdf8;
+        }
+
+        .cyber-panel-active {
+            background: rgba(15, 3, 10, 0.9);
+            border: 1px solid rgba(244, 63, 94, 0.4);
+            box-shadow: 
+                0 0 25px rgba(244, 63, 94, 0.15),
+                inset 0 0 20px rgba(244, 63, 94, 0.1);
+            backdrop-filter: blur(12px);
+        }
+
+        .neon-text {
+            text-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+        }
+
+        .neon-text-active {
+            text-shadow: 0 0 12px rgba(244, 63, 94, 0.8);
+            color: #f43f5e;
+        }
+
+        /* 摄像头原始画面：默认全息暗青单色 */
+        #webcam {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            pointer-events: none;
+            filter: grayscale(100%) contrast(150%) brightness(55%) sepia(40%) hue-rotate(170deg) saturate(1.5);
+            transition: filter 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s;
+        }
+
+        /* 展开手势触发：彩色模式 */
+        #webcam.colorful {
+            filter: grayscale(0%) contrast(100%) brightness(100%) sepia(0%) hue-rotate(0deg) saturate(1);
+        }
+
+        /* 扫描线效果 */
+        .scanline {
+            background: linear-gradient(
+                to bottom,
+                rgba(255,255,255,0),
+                rgba(255,255,255,0) 50%,
+                rgba(0, 212, 255, 0.015) 50%,
+                rgba(0, 212, 255, 0.015)
+            );
+            background-size: 100% 4px;
+        }
+    </style>
+</head>
+<body class="w-screen h-screen relative select-none scanline">
+
+    <!-- 全屏背景3D量子粒子画布 -->
+    <div id="canvas-container" class="absolute inset-0 z-0"></div>
+
+    <!-- UI Overlay (非穿透) -->
+    <div class="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-6">
+        
+        <!-- 头部全息状态栏 -->
+        <header class="w-full flex justify-between items-center pointer-events-auto">
+            <div class="flex flex-col">
+                <h1 class="text-2xl font-black tracking-widest text-sky-400 neon-text">HOLOGRAPHIC GESTURE TERMINAL</h1>
+                <p class="text-[10px] text-sky-500 opacity-60">SYSTEM INTEGRATION // MEDIAPAPE & THREE_JS // PORT_5001</p>
+            </div>
+            <div class="cyber-panel px-4 py-1.5 flex items-center space-x-3 rounded">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span class="text-emerald-400 text-xs font-bold tracking-wider">SECURE CONTEXT: ACTIVE</span>
+            </div>
+        </header>
+
+        <!-- 核心：中间大屏幕放置摄像头，两旁放置控制及状态面板 -->
+        <div class="w-full h-[72vh] my-auto flex justify-between items-center pointer-events-auto space-x-6">
+            
+            <!-- 左侧：系统参数面板 -->
+            <div class="w-72 flex flex-col space-y-4">
+                <div class="cyber-panel p-4 rounded flex flex-col space-y-3">
+                    <div class="text-xs font-bold border-b border-sky-950 pb-1.5 text-sky-400 tracking-wider">
+                        [ QUANTUM SPHERE STATUS ]
+                    </div>
+                    <div class="space-y-2 text-xs">
+                        <div class="flex justify-between">
+                            <span class="text-sky-600">SPHERE SCALE:</span>
+                            <span id="sphere-scale-val" class="text-sky-300 font-bold">1.00x</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sky-600">ROTATION VELOCITY:</span>
+                            <span id="rotation-vel-val" class="text-sky-300 font-bold">0.00 rad/s</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sky-600">ACTIVE PARTICLES:</span>
+                            <span class="text-sky-300 font-bold">3,600 NP</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="cyber-panel p-4 rounded flex flex-col space-y-3">
+                    <div class="text-xs font-bold border-b border-sky-950 pb-1.5 text-sky-400 tracking-wider">
+                        [ CORE CALIBRATION ]
+                    </div>
+                    <div class="space-y-2">
+                        <div class="flex justify-between text-[11px] text-sky-500">
+                            <span>HAND OPENNESS</span>
+                            <span id="fist-density-text">0%</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-sky-950/60 rounded overflow-hidden">
+                            <div id="fist-density-bar" class="h-full bg-sky-400 transition-all duration-100" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 中央：主全息舱 (我的人放在中间) -->
+            <div class="flex-1 max-w-[640px] h-[480px] flex flex-col items-center">
+                <div id="hud-camera-card" class="cyber-panel p-1.5 rounded-lg w-full h-full relative transition-all duration-500 overflow-hidden">
+                    <div class="absolute top-2 left-3 right-3 z-20 flex justify-between text-[10px] text-sky-400 font-bold">
+                        <span class="tracking-wider">[ CENTRAL USER HOLO-FEED ]</span>
+                        <span id="fps-counter">FPS: --</span>
+                    </div>
+
+                    <!-- 视频与多层画布 -->
+                    <div class="w-full h-full bg-black/80 rounded overflow-hidden relative">
+                        <!-- 原始视频 (用作底图，CSS滤镜转换) -->
+                        <video id="webcam" playsinline autoplay muted></video>
+                        
+                        <!-- 绘制荧光轨迹的手写画布 (画板) -->
+                        <canvas id="drawing-canvas" class="absolute inset-0 w-full h-full z-10"></canvas>
+                        
+                        <!-- 绘制骨架的 Canvas (叠在写字画布上方) -->
+                        <canvas id="output-canvas" class="absolute inset-0 w-full h-full z-15 pointer-events-none transform scale-x-[-1]"></canvas>
+
+                        <!-- 等待提示 -->
+                        <div id="no-camera-msg" class="absolute inset-0 flex flex-col items-center justify-center text-center text-sm text-sky-500 bg-black/90 p-6 z-20">
+                            <span class="animate-pulse mb-3">等待全息摄像头授权接入...</span>
+                            <button id="start-camera-btn" class="px-4 py-2 border border-sky-400 bg-sky-950/50 hover:bg-sky-900 rounded font-bold transition text-xs">
+                                强制拉起摄像头
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <!-- 底部清除写字轨迹按钮 -->
+                <button id="clear-canvas-btn" class="mt-3 px-5 py-1.5 border border-rose-500/40 bg-rose-950/20 hover:bg-rose-900/60 text-xs text-rose-300 rounded font-bold tracking-widest transition pointer-events-auto">
+                    CLEAR WRITING TRAIL (清除屏幕轨迹)
+                </button>
+            </div>
+
+            <!-- 右侧：控制说明与系统参数 -->
+            <div class="w-72 flex flex-col space-y-4">
+                <div id="gesture-hud" class="cyber-panel p-4 rounded flex flex-col space-y-3">
+                    <div class="text-xs font-bold border-b border-sky-950 pb-1.5 text-sky-400 tracking-wider">
+                        [ ANALYZED GESTURE ]
+                    </div>
+                    <div class="flex flex-col space-y-2">
+                        <span class="text-[10px] text-sky-500">CURRENT FEED STATE:</span>
+                        <span id="gesture-state" class="text-base font-bold neon-text truncate">NO USER DETECTED</span>
+                        <span id="draw-state-text" class="text-[10px] text-sky-400 font-semibold bg-sky-950/40 px-2 py-1 rounded border border-sky-900/30">笔尖状态: 抬起</span>
+                    </div>
+                </div>
+
+                <div class="cyber-panel p-4 rounded flex flex-col space-y-3">
+                    <div class="text-xs font-bold border-b border-sky-950 pb-1.5 text-sky-400 tracking-wider">
+                        [ OPERATIONAL PROTOCOLS ]
+                    </div>
+                    <div class="text-[11px] text-sky-400/80 space-y-2 leading-relaxed">
+                        <p>🌈 <span class="font-bold text-sky-300">双手张开/八字</span>: 人像解除全息单色，平滑恢复<b class="text-emerald-400">彩色模式</b>。</p>
+                        <p>✍️ <span class="font-bold text-sky-300">食指/拇指捏合</span>: 笔尖落下，可在摄像头上**凌空书写**荧光笔迹。</p>
+                        <p>👐 <span class="font-bold text-sky-300">双指松开</span>: 笔尖抬起，中断书写。</p>
+                        <p>↔️ <span class="font-bold text-sky-300">左右挥手</span>: 驱动背景量子粒子球旋转自转。</p>
+                        <p>✊ <span class="font-bold text-sky-300">单手握拳</span>: 量子粒子球同步缩紧。</p>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- 底部版权/修饰栏 -->
+        <footer class="w-full flex justify-between items-center text-[10px] text-sky-600 opacity-60">
+            <span>TERMINAL CODE // QC-L2</span>
+            <span>RESTING DEPLOYMENT PROTOCOL APPROVED</span>
+        </footer>
+
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 初始化 3D 粒子系统 (Three.js)
+        // ==========================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        
+        // 相机
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 15;
+
+        // 渲染器
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setClearColor(0x000000, 0);
+        container.appendChild(renderer.domElement);
+
+        // 创建量子粒子球
+        const particleCount = 3600;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const colors = new Float32Array(particleCount * 3);
+
+        const sphereRadius = 6.2;
+        for (let i = 0; i < particleCount; i++) {
+            const phi = Math.acos(-1 + (2 * i) / particleCount);
+            const theta = Math.sqrt(particleCount * Math.PI) * phi;
+
+            const dist = sphereRadius + (Math.random() - 0.5) * 1.5;
+            positions[i * 3] = dist * Math.cos(theta) * Math.sin(phi);
+            positions[i * 3 + 1] = dist * Math.sin(theta) * Math.sin(phi);
+            positions[i * 3 + 2] = dist * Math.cos(phi);
+
+            // 初始青色
+            colors[i * 3] = 0.0;     // R
+            colors[i * 3 + 1] = 0.7; // G
+            colors[i * 3 + 2] = 1.0; // B
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        function createParticleTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 16;
+            canvas.height = 16;
+            const ctx = canvas.getContext('2d');
+            const grad = ctx.createRadialGradient(8, 8, 0, 8, 8, 8);
+            grad.addColorStop(0, 'rgba(255,255,255,1)');
+            grad.addColorStop(0.3, 'rgba(0,180,255,0.8)');
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 16, 16);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        const material = new THREE.PointsMaterial({
+            size: 0.22,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            map: createParticleTexture()
+        });
+
+        const particleSphere = new THREE.Points(geometry, material);
+        scene.add(particleSphere);
+
+        // 旋转与缩放参数
+        let currentRotationSpeedY = 0;
+        let targetRotationSpeedY = 0;
+        let currentRotationSpeedX = 0;
+        let targetRotationSpeedX = 0;
+        let currentSphereScale = 1;
+        let targetSphereScale = 1;
+        
+        let colorState = { r: 0.0, g: 0.7, b: 1.0 };
+        let targetColor = { r: 0.0, g: 0.7, b: 1.0 };
+
+        // 动效循环
+        function animate() {
+            requestAnimationFrame(animate);
+
+            currentRotationSpeedY += (targetRotationSpeedY - currentRotationSpeedY) * 0.08;
+            currentRotationSpeedX += (targetRotationSpeedX - currentRotationSpeedX) * 0.08;
+
+            particleSphere.rotation.y += currentRotationSpeedY;
+            particleSphere.rotation.x += currentRotationSpeedX;
+
+            colorState.r += (targetColor.r - colorState.r) * 0.1;
+            colorState.g += (targetColor.g - colorState.g) * 0.1;
+            colorState.b += (targetColor.b - colorState.b) * 0.1;
+
+            const colorAttr = geometry.attributes.color;
+            for (let i = 0; i < particleCount; i++) {
+                const factor = 0.85 + Math.random() * 0.3;
+                colorAttr.array[i * 3] = Math.min(1.0, colorState.r * factor);
+                colorAttr.array[i * 3 + 1] = Math.min(1.0, colorState.g * factor);
+                colorAttr.array[i * 3 + 2] = Math.min(1.0, colorState.b * factor);
+            }
+            colorAttr.needsUpdate = true;
+
+            currentSphereScale += (targetSphereScale - currentSphereScale) * 0.08;
+            particleSphere.scale.set(currentSphereScale, currentSphereScale, currentSphereScale);
+
+            // 更新仪表盘数值
+            document.getElementById('sphere-scale-val').textContent = `${currentSphereScale.toFixed(2)}x`;
+            const currentSpeedMag = Math.sqrt(currentRotationSpeedX**2 + currentRotationSpeedY**2);
+            document.getElementById('rotation-vel-val').textContent = `${(currentSpeedMag * 60).toFixed(2)} rad/s`;
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+
+        // ==========================================
+        // 2. MediaPipe & 凌空画板逻辑
+        // ==========================================
+        const videoElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('output-canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const noCameraMsg = document.getElementById('no-camera-msg');
+        const startCameraBtn = document.getElementById('start-camera-btn');
+        
+        // 绘图画布
+        const drawingCanvas = document.getElementById('drawing-canvas');
+        const drawCtx = drawingCanvas.getContext('2d');
+        const clearCanvasBtn = document.getElementById('clear-canvas-btn');
+
+        const fpsCounter = document.getElementById('fps-counter');
+        const gestureStateText = document.getElementById('gesture-state');
+        const drawStateText = document.getElementById('draw-state-text');
+        const fistDensityText = document.getElementById('fist-density-text');
+        const fistDensityBar = document.getElementById('fist-density-bar');
+        
+        const hudCameraCard = document.getElementById('hud-camera-card');
+        const gestureHud = document.getElementById('gesture-hud');
+
+        let lastFrameTime = performance.now();
+        let frameCount = 0;
+        let currentFps = 0;
+        let cameraStarted = false;
+        
+        // 手势状态追踪
+        let lastHandX = null;
+        let lastHandTimestamp = performance.now();
+        let smoothedWaveVelocity = 0;
+        
+        // 绘图轨迹状态
+        let isDrawing = false;
+        let lastPenX = 0;
+        let lastPenY = 0;
+
+        // 设置画板分辨率，确保与容器尺寸完美契合
+        function resizeDrawingCanvas() {
+            drawingCanvas.width = drawingCanvas.parentElement.clientWidth;
+            drawingCanvas.height = drawingCanvas.parentElement.clientHeight;
+            
+            // 重新初始化笔刷参数，防止拉伸
+            drawCtx.lineCap = 'round';
+            drawCtx.lineJoin = 'round';
+        }
+        window.addEventListener('resize', resizeDrawingCanvas);
+        
+        // 清空画板轨迹
+        clearCanvasBtn.addEventListener('click', () => {
+            drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+        });
+
+        // 识别手势张合度
+        function analyzeHandGesture(landmarks) {
+            const wrist = landmarks[0];
+            const fingerTips = [8, 12, 16, 20];
+            const fingerMCPs = [5, 9, 13, 17];
+
+            let openFingersCount = 0;
+            let totalDistRatio = 0;
+
+            for (let i = 0; i < 4; i++) {
+                const tip = landmarks[fingerTips[i]];
+                const mcp = landmarks[fingerMCPs[i]];
+
+                const distTipToWrist = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
+                const distMcpToWrist = Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y);
+                const ratio = distTipToWrist / distMcpToWrist;
+                totalDistRatio += ratio;
+
+                if (ratio > 1.35) {
+                    openFingersCount++;
+                }
+            }
+
+            const avgRatio = totalDistRatio / 4;
+            let fistDensity = (1.8 - avgRatio) / (1.8 - 1.05);
+            fistDensity = Math.max(0, Math.min(1, fistDensity));
+
+            return {
+                fistDensity: fistDensity,
+                openFingers: openFingersCount,
+                avgRatio: avgRatio
+            };
+        }
+
+        function clamp(value, min, max) {
+            return Math.max(min, Math.min(max, value));
+        }
+
+        function onResults(results) {
+            frameCount++;
+            const now = performance.now();
+            if (now - lastFrameTime >= 1000) {
+                currentFps = Math.round((frameCount * 1000) / (now - lastFrameTime));
+                fpsCounter.textContent = `FPS: ${currentFps}`;
+                frameCount = 0;
+                lastFrameTime = now;
+            }
+
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0]; // 只追踪第一只手
+                
+                // 1. 绘制手势骨骼
+                drawHandSkeleton(landmarks);
+
+                // 2. 分析手势参数
+                const { fistDensity, openFingers } = analyzeHandGesture(landmarks);
+                const wrist = landmarks[0];
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                const nowForGesture = performance.now();
+                const deltaTime = Math.max(16, nowForGesture - lastHandTimestamp);
+                
+                // 计算挥手速率
+                let waveVelocity = 0;
+                if (lastHandX !== null) {
+                    waveVelocity = (wrist.x - lastHandX) / deltaTime;
+                }
+                lastHandX = wrist.x;
+                lastHandTimestamp = nowForGesture;
+                smoothedWaveVelocity += (waveVelocity - smoothedWaveVelocity) * 0.35;
+
+                const waveDeadZone = 0.00035;
+                const effectiveWave = Math.abs(smoothedWaveVelocity) > waveDeadZone ? smoothedWaveVelocity : 0;
+                const mirroredDirection = -1; // 镜像翻转匹配
+                const rotationFromWave = clamp(effectiveWave * 60 * mirroredDirection, -0.06, 0.06);
+
+                targetRotationSpeedY = rotationFromWave;
+                targetRotationSpeedX = Math.abs(rotationFromWave) * 0.25;
+
+                // 3D小球大小缩放
+                targetSphereScale = 0.65 + (1 - fistDensity) * 0.85;
+                
+                // 3. UI 状态和人像色彩过渡控制
+                const openness = 1 - fistDensity;
+                fistDensityText.textContent = `${Math.round(openness * 100)}%`;
+                fistDensityBar.style.width = `${openness * 100}%`;
+
+                // 关键点：双手张开 / 极大开度 -> 开启彩色显示
+                if (openness > 0.72) {
+                    videoElement.classList.add('colorful');
+                    hudCameraCard.className = "cyber-panel p-1.5 rounded-lg w-full h-full relative transition-all duration-300 shadow-[0_0_30px_rgba(56,189,248,0.4)]";
+                } else {
+                    videoElement.classList.remove('colorful');
+                    hudCameraCard.className = "cyber-panel p-1.5 rounded-lg w-full h-full relative transition-all duration-300";
+                }
+
+                // 4. 双指捏合：写字逻辑
+                // 计算大拇指指尖 (4) 和食指指尖 (8) 的 3D 距离
+                const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y, indexTip.z - thumbTip.z);
+                
+                // 捏合阈值
+                const isPinching = pinchDist < 0.045; 
+
+                // 坐标转换到画板
+                // MediaPipe 手部坐标是 0.0 到 1.0 的归一化坐标，x需镜像翻转 (1 - x) 以配合镜像视频
+                const penX = (1 - indexTip.x) * drawingCanvas.width;
+                const penY = indexTip.y * drawingCanvas.height;
+
+                if (isPinching) {
+                    drawStateText.textContent = "笔尖状态: 🖊️ 正在书写";
+                    drawStateText.className = "text-[10px] text-emerald-400 font-bold bg-emerald-950/40 px-2 py-1 rounded border border-emerald-900/40";
+                    
+                    if (!isDrawing) {
+                        // 刚落下笔尖，开始新的路径
+                        isDrawing = true;
+                        lastPenX = penX;
+                        lastPenY = penY;
+                    } else {
+                        // 正在书写，绘制荧光笔迹线段
+                        drawCtx.beginPath();
+                        drawCtx.moveTo(lastPenX, lastPenY);
+                        drawCtx.lineTo(penX, penY);
+                        
+                        // 高科技荧光效果
+                        drawCtx.strokeStyle = '#38bdf8'; // 青蓝色笔迹
+                        drawCtx.lineWidth = 6;
+                        drawCtx.shadowColor = '#0284c7';
+                        drawCtx.shadowBlur = 10;
+                        drawCtx.stroke();
+                        
+                        lastPenX = penX;
+                        lastPenY = penY;
+                    }
+                } else {
+                    // 笔尖抬起
+                    isDrawing = false;
+                    drawStateText.textContent = "笔尖状态: ✋ 抬起中";
+                    drawStateText.className = "text-[10px] text-sky-400 font-semibold bg-sky-950/40 px-2 py-1 rounded border border-sky-900/30";
+                }
+
+                // 5. 综合状态文本提示
+                if (isPinching) {
+                    gestureStateText.textContent = "WRITING PROTOCOL";
+                    gestureStateText.className = "text-base font-bold text-emerald-400 neon-text";
+                } else if (openness > 0.72) {
+                    gestureStateText.textContent = "FULL GLOW (彩色模式)";
+                    gestureStateText.className = "text-base font-bold text-sky-400 neon-text";
+                } else {
+                    gestureStateText.textContent = rotationFromWave === 0 ? "STABLE HUD" : (rotationFromWave > 0 ? "WAVING RIGHT" : "WAVING LEFT");
+                    gestureStateText.className = "text-base font-bold text-sky-500 opacity-90";
+                }
+
+            } else {
+                // 没有检测到手，清空状态并静止小球
+                gestureStateText.textContent = "NO HANDS DETECTED";
+                gestureStateText.className = "text-sm font-bold text-sky-500 opacity-50";
+                drawStateText.textContent = "笔尖状态: 抬起";
+                drawStateText.className = "text-[10px] text-sky-600 bg-black/10 px-2 py-1 rounded";
+
+                fistDensityText.textContent = "0%";
+                fistDensityBar.style.width = "0%";
+
+                videoElement.classList.remove('colorful');
+                hudCameraCard.className = "cyber-panel p-1.5 rounded-lg w-full h-full relative transition-all duration-300";
+
+                targetRotationSpeedY = 0;
+                targetRotationSpeedX = 0;
+                targetSphereScale = 1.0;
+                targetColor = { r: 0.0, g: 0.4, b: 0.7 };
+                
+                lastHandX = null;
+                smoothedWaveVelocity = 0;
+                isDrawing = false;
+            }
+        }
+
+        function drawHandSkeleton(landmarks) {
+            const width = canvasElement.width;
+            const height = canvasElement.height;
+
+            const HAND_CONNECTIONS = [
+                [0,1],[1,2],[2,3],[3,4],
+                [0,5],[5,6],[6,7],[7,8],
+                [5,9],[9,10],[10,11],[11,12],
+                [9,13],[13,14],[14,15],[15,16],
+                [13,17],[0,17],[17,18],[18,19],[19,20]
+            ];
+
+            // 绘制连线
+            canvasCtx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+            canvasCtx.lineWidth = 2.5;
+            HAND_CONNECTIONS.forEach(([startIdx, endIdx]) => {
+                const pt1 = landmarks[startIdx];
+                const pt2 = landmarks[endIdx];
+                canvasCtx.beginPath();
+                canvasCtx.moveTo(pt1.x * width, pt1.y * height);
+                canvasCtx.lineTo(pt2.x * width, pt2.y * height);
+                canvasCtx.stroke();
+            });
+
+            // 绘制关节点
+            landmarks.forEach((pt, index) => {
+                const x = pt.x * width;
+                const y = pt.y * height;
+                
+                // 双指捏合写字笔尖 (Index 8)
+                const isWriter = index === 8;
+                const isThumb = index === 4;
+                
+                canvasCtx.fillStyle = isWriter ? '#10b981' : (isThumb ? '#10b981' : '#38bdf8');
+                canvasCtx.beginPath();
+                canvasCtx.arc(x, y, isWriter || isThumb ? 5.5 : 3.5, 0, 2 * Math.PI);
+                canvasCtx.fill();
+                
+                canvasCtx.strokeStyle = '#ffffff';
+                canvasCtx.lineWidth = 1;
+                canvasCtx.stroke();
+            });
+        }
+
+        // ==========================================
+        // 3. 启动 MediaPipe 手势识别与原生摄像头采集
+        // ==========================================
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+
+        hands.onResults(onResults);
+
+        function resizeCanvas() {
+            canvasElement.width = canvasElement.parentElement.clientWidth || 256;
+            canvasElement.height = canvasElement.parentElement.clientHeight || 192;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        async function startCameraAndTracking() {
+            if (cameraStarted) return;
+
+            if (!window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+                noCameraMsg.innerHTML = "❌ 浏览器安全限制<br><span class='text-xs text-rose-400 opacity-90'>摄像头API只在 localhost, 127.0.0.1 或 HTTPS 下可用。请用本机环回地址访问。</span>";
+                return;
+            }
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                noCameraMsg.innerHTML = "❌ 摄像头API不可用<br><span class='text-xs text-rose-400 opacity-90'>浏览器屏蔽了 getUserMedia 媒体接口。</span>";
+                return;
+            }
+
+            try {
+                cameraStarted = true;
+                startCameraBtn.style.display = 'none';
+                noCameraMsg.innerHTML = "正在向系统索取全息摄像头通路...";
+                
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 640 },
+                        height: { ideal: 480 },
+                        facingMode: "user"
+                    },
+                    audio: false
+                });
+
+                videoElement.srcObject = stream;
+
+                await new Promise((resolve) => {
+                    videoElement.onloadedmetadata = resolve;
+                    if (videoElement.readyState >= 1) resolve();
+                });
+
+                await videoElement.play();
+                noCameraMsg.style.display = 'none';
+                
+                // 初始化画板尺寸
+                resizeDrawingCanvas();
+
+                let isProcessing = false;
+                let lastDetectTime = 0;
+
+                async function detectLoop(timestamp) {
+                    if (videoElement.paused || videoElement.ended || videoElement.readyState < 2) {
+                        requestAnimationFrame(detectLoop);
+                        return;
+                    }
+
+                    if (!isProcessing && timestamp - lastDetectTime > 50) { // 提高识别频次，控制在 20 FPS 提高写字顺滑度
+                        isProcessing = true;
+                        try {
+                            await hands.send({ image: videoElement });
+                            lastDetectTime = timestamp;
+                        } catch (err) {
+                            console.error("MediaPipe detection error:", err);
+                        }
+                        isProcessing = false;
+                    }
+                    
+                    requestAnimationFrame(detectLoop);
+                }
+
+                requestAnimationFrame(detectLoop);
+                console.log("Holographic Camera Feed active.");
+
+            } catch (err) {
+                console.error("Camera access failed:", err);
+                noCameraMsg.style.display = 'block';
+                startCameraBtn.style.display = 'block';
+                cameraStarted = false;
+                let detail = "请确保摄像头未被其他软件占用且已被授予访问权。";
+                if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                    detail = "授权被系统拒绝，请点击地址栏锁扣/摄像头图标，重置摄像头读取权限并重试。";
+                } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                    detail = "未能在硬件层检测到有效的物理摄像头。";
+                }
+                noCameraMsg.innerHTML = `❌ 启动摄像头失败<br><span class='text-xs text-rose-400 opacity-90'>${err.name}: ${detail}</span>`;
+            }
+        }
+
+        startCameraBtn.addEventListener('click', startCameraAndTracking);
+
+        if (document.readyState === 'loading') {
+            window.addEventListener('DOMContentLoaded', () => setTimeout(startCameraAndTracking, 500));
+        } else {
+            setTimeout(startCameraAndTracking, 500);
+        }
+
+    </script>
+</body>
+</html>

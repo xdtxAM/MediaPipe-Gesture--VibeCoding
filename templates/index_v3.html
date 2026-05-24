@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>全息手势书写系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #020409;
+            font-family: 'Share Tech Mono', monospace, "Microsoft YaHei";
+            color: #7dd3fc;
+        }
+
+        #webcam {
+            position: fixed;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        canvas {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #video-canvas { z-index: 1; }
+        #draw-canvas { z-index: 2; pointer-events: none; }
+        #hud-canvas { z-index: 3; pointer-events: none; }
+
+        .panel {
+            background: rgba(2, 6, 23, 0.78);
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            box-shadow: inset 0 0 24px rgba(14, 165, 233, 0.08), 0 0 28px rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(14px);
+        }
+
+        .tab-button {
+            width: 100%;
+            text-align: left;
+            padding: 10px 12px;
+            border: 1px solid rgba(56, 189, 248, 0.14);
+            background: rgba(15, 23, 42, 0.55);
+            color: rgba(125, 211, 252, 0.72);
+            transition: all 0.2s ease;
+        }
+
+        .tab-button.active {
+            color: #e0f2fe;
+            border-color: rgba(56, 189, 248, 0.55);
+            background: linear-gradient(90deg, rgba(2, 132, 199, 0.34), rgba(15, 23, 42, 0.72));
+            box-shadow: 0 0 18px rgba(56, 189, 248, 0.18);
+        }
+
+        .corner::before,
+        .corner::after {
+            content: '';
+            position: absolute;
+            width: 16px;
+            height: 16px;
+            border-color: #38bdf8;
+        }
+
+        .corner::before {
+            left: -1px;
+            top: -1px;
+            border-left: 2px solid;
+            border-top: 2px solid;
+        }
+
+        .corner::after {
+            right: -1px;
+            bottom: -1px;
+            border-right: 2px solid;
+            border-bottom: 2px solid;
+        }
+    </style>
+</head>
+<body>
+    <video id="webcam" playsinline autoplay muted></video>
+    <canvas id="video-canvas"></canvas>
+    <canvas id="draw-canvas"></canvas>
+    <canvas id="hud-canvas"></canvas>
+
+    <div class="fixed inset-0 z-10 pointer-events-none p-5 flex justify-between">
+        <aside class="panel corner relative pointer-events-auto w-72 h-fit p-4 rounded-xl space-y-4">
+            <div>
+                <h1 class="text-lg font-black tracking-widest text-sky-300">HOLO WRITE</h1>
+                <p class="text-[10px] text-sky-600 mt-1">FULLSCREEN GESTURE CANVAS</p>
+            </div>
+
+            <div class="space-y-2">
+                <div class="text-[11px] text-sky-500 border-b border-sky-900/60 pb-1">显示效果 / VISUAL FILTER</div>
+                <button class="tab-button active rounded-lg" data-effect="holo">01 / 深色全息</button>
+                <button class="tab-button rounded-lg" data-effect="ink">02 / 水墨暗影</button>
+                <button class="tab-button rounded-lg" data-effect="edge">03 / 蓝色边缘</button>
+                <button class="tab-button rounded-lg" data-effect="thermal">04 / 热成像</button>
+            </div>
+
+            <div class="space-y-2 text-xs">
+                <div class="flex justify-between"><span class="text-sky-600">CAMERA</span><span id="camera-state" class="text-emerald-400">WAITING</span></div>
+                <div class="flex justify-between"><span class="text-sky-600">FRAME</span><span id="frame-state" class="text-sky-300">未形成</span></div>
+                <div class="flex justify-between"><span class="text-sky-600">PEN</span><span id="pen-state" class="text-sky-300">关闭</span></div>
+                <div class="flex justify-between"><span class="text-sky-600">FPS</span><span id="fps-state" class="text-sky-300">--</span></div>
+            </div>
+
+            <div class="space-y-2">
+                <button id="start-camera-btn" class="w-full px-3 py-2 rounded-lg border border-sky-400/40 bg-sky-950/50 text-sky-100 text-xs hover:bg-sky-900 transition">启动摄像头</button>
+                <button id="write-toggle-btn" class="w-full px-3 py-2 rounded-lg border border-sky-400/30 bg-slate-950/60 text-sky-300 text-xs hover:bg-sky-950/70 transition">开启书写模式</button>
+                <button id="clear-btn" class="w-full px-3 py-2 rounded-lg border border-rose-400/40 bg-rose-950/30 text-rose-200 text-xs hover:bg-rose-900/70 transition">清除笔迹</button>
+            </div>
+
+            <div class="text-[11px] leading-relaxed text-sky-500/85 space-y-1 border-t border-sky-900/50 pt-3">
+                <p><b class="text-sky-300">双手八字:</b> 两只手都用拇指+食指形成 L 型角，组合成巨型矩形框。</p>
+                <p><b class="text-sky-300">书写模式:</b> 默认关闭，点击开启后，拇指+食指捏合才会落笔。</p>
+                <p><b class="text-sky-300">松开双指:</b> 抬笔停止。</p>
+            </div>
+        </aside>
+
+        <div class="panel corner relative h-fit p-3 rounded-xl text-[11px] text-sky-500 hidden md:block">
+            <div class="text-sky-300 font-bold tracking-widest">GESTURE STATUS</div>
+            <div id="gesture-state" class="mt-1 text-sky-500">等待手势输入</div>
+        </div>
+    </div>
+
+    <div id="camera-overlay" class="fixed inset-0 z-20 flex items-center justify-center bg-black/90 text-center text-sky-400 p-8">
+        <div class="panel corner relative p-8 rounded-xl max-w-md">
+            <div class="text-xl font-bold tracking-widest text-sky-300">等待摄像头接入</div>
+            <p class="text-sm text-sky-600 mt-3 leading-relaxed">请使用 http://127.0.0.1:5001 或 http://localhost:5001 打开，并允许浏览器摄像头权限。</p>
+            <button id="overlay-start-btn" class="mt-6 px-5 py-2 rounded-lg border border-sky-400/50 bg-sky-950/70 text-sky-100 hover:bg-sky-900 transition">启动摄像头</button>
+            <div id="camera-error" class="mt-4 text-xs text-rose-300"></div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const videoCanvas = document.getElementById('video-canvas');
+        const drawCanvas = document.getElementById('draw-canvas');
+        const hudCanvas = document.getElementById('hud-canvas');
+        const vctx = videoCanvas.getContext('2d');
+        const dctx = drawCanvas.getContext('2d');
+        const hctx = hudCanvas.getContext('2d');
+
+        const overlay = document.getElementById('camera-overlay');
+        const cameraError = document.getElementById('camera-error');
+        const startBtn = document.getElementById('start-camera-btn');
+        const overlayStartBtn = document.getElementById('overlay-start-btn');
+        const writeToggleBtn = document.getElementById('write-toggle-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const cameraState = document.getElementById('camera-state');
+        const frameState = document.getElementById('frame-state');
+        const penState = document.getElementById('pen-state');
+        const fpsState = document.getElementById('fps-state');
+        const gestureState = document.getElementById('gesture-state');
+
+        let currentEffect = 'holo';
+        let cameraStarted = false;
+        let latestHands = [];
+        let colorFrame = null;
+        let targetFrame = null;
+        let writingEnabled = false;
+        let isDrawing = false;
+        let lastPen = null;
+        let frameCount = 0;
+        let fpsStart = performance.now();
+
+        function resizeAll() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            [videoCanvas, drawCanvas, hudCanvas].forEach(canvas => {
+                canvas.width = Math.floor(window.innerWidth * dpr);
+                canvas.height = Math.floor(window.innerHeight * dpr);
+                canvas.style.width = `${window.innerWidth}px`;
+                canvas.style.height = `${window.innerHeight}px`;
+                const ctx = canvas.getContext('2d');
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            });
+            dctx.lineCap = 'round';
+            dctx.lineJoin = 'round';
+        }
+        window.addEventListener('resize', resizeAll);
+        resizeAll();
+
+        document.querySelectorAll('.tab-button').forEach(button => {
+            button.addEventListener('click', () => {
+                document.querySelectorAll('.tab-button').forEach(btn => btn.classList.remove('active'));
+                button.classList.add('active');
+                currentEffect = button.dataset.effect;
+            });
+        });
+
+        clearBtn.addEventListener('click', () => {
+            dctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        });
+
+        writeToggleBtn.addEventListener('click', () => {
+            writingEnabled = !writingEnabled;
+            isDrawing = false;
+            lastPen = null;
+            writeToggleBtn.textContent = writingEnabled ? '关闭书写模式' : '开启书写模式';
+            writeToggleBtn.className = writingEnabled
+                ? 'w-full px-3 py-2 rounded-lg border border-emerald-400/40 bg-emerald-950/40 text-emerald-200 text-xs hover:bg-emerald-900/60 transition'
+                : 'w-full px-3 py-2 rounded-lg border border-sky-400/30 bg-slate-950/60 text-sky-300 text-xs hover:bg-sky-950/70 transition';
+            penState.textContent = writingEnabled ? '已开启 / 抬起' : '关闭';
+        });
+
+        function getVideoDrawRect() {
+            const cw = window.innerWidth;
+            const ch = window.innerHeight;
+            const vw = video.videoWidth || 640;
+            const vh = video.videoHeight || 480;
+            const scale = Math.max(cw / vw, ch / vh);
+            const w = vw * scale;
+            const h = vh * scale;
+            return { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
+        }
+
+        function pointToScreen(point) {
+            const rect = getVideoDrawRect();
+            return {
+                x: rect.x + (1 - point.x) * rect.w,
+                y: rect.y + point.y * rect.h
+            };
+        }
+
+        function drawMirroredVideo(ctx, filter = 'none') {
+            const rect = getVideoDrawRect();
+            ctx.save();
+            ctx.filter = filter;
+            ctx.translate(rect.x + rect.w, rect.y);
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, 0, 0, rect.w, rect.h);
+            ctx.restore();
+            ctx.filter = 'none';
+        }
+
+        function getFilter() {
+            if (currentEffect === 'ink') return 'grayscale(1) contrast(1.8) brightness(0.42) sepia(0.35) hue-rotate(170deg)';
+            if (currentEffect === 'edge') return 'grayscale(1) contrast(2.2) brightness(0.36) saturate(2) hue-rotate(170deg)';
+            if (currentEffect === 'thermal') return 'grayscale(1) contrast(1.8) brightness(0.5) sepia(1) hue-rotate(185deg) saturate(3)';
+            return 'grayscale(1) contrast(1.55) brightness(0.48) sepia(0.5) hue-rotate(170deg) saturate(1.5)';
+        }
+
+        function analyzeOpen(hand) {
+            const wrist = hand[0];
+            const tips = [8, 12, 16, 20];
+            const mcps = [5, 9, 13, 17];
+            let total = 0;
+            let open = 0;
+            for (let i = 0; i < tips.length; i++) {
+                const tip = hand[tips[i]];
+                const mcp = hand[mcps[i]];
+                const ratio = Math.hypot(tip.x - wrist.x, tip.y - wrist.y) / Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y);
+                total += ratio;
+                if (ratio > 1.35) open++;
+            }
+            const avg = total / 4;
+            const fist = Math.max(0, Math.min(1, (1.8 - avg) / (1.8 - 1.05)));
+            return { openness: 1 - fist, openFingers: open };
+        }
+
+        function isLFrameHand(hand) {
+            const thumb = pointToScreen(hand[4]);
+            const index = pointToScreen(hand[8]);
+            const indexMcp = pointToScreen(hand[5]);
+
+            const v1 = { x: index.x - indexMcp.x, y: index.y - indexMcp.y };
+            const v2 = { x: thumb.x - indexMcp.x, y: thumb.y - indexMcp.y };
+            const len1 = Math.hypot(v1.x, v1.y);
+            const len2 = Math.hypot(v2.x, v2.y);
+            const spread = Math.hypot(index.x - thumb.x, index.y - thumb.y);
+
+            if (len1 < 55 || len2 < 55 || spread < 120) return false;
+
+            const dot = v1.x * v2.x + v1.y * v2.y;
+            const angle = Math.acos(Math.max(-1, Math.min(1, dot / (len1 * len2)))) * 180 / Math.PI;
+            return angle > 45 && angle < 135;
+        }
+
+        function updateColorFrame(hands) {
+            if (hands.length < 2) {
+                targetFrame = null;
+                frameState.textContent = '未形成';
+                return;
+            }
+
+            const frameHands = hands.slice(0, 2);
+            if (!frameHands.every(isLFrameHand)) {
+                targetFrame = null;
+                frameState.textContent = '等待双手八字';
+                return;
+            }
+
+            const pts = [];
+            frameHands.forEach(hand => [4, 8].forEach(i => pts.push(pointToScreen(hand[i]))));
+            const xs = pts.map(p => p.x);
+            const ys = pts.map(p => p.y);
+            const padding = 28;
+            const x = Math.max(0, Math.min(...xs) - padding);
+            const y = Math.max(0, Math.min(...ys) - padding);
+            const right = Math.min(window.innerWidth, Math.max(...xs) + padding);
+            const bottom = Math.min(window.innerHeight, Math.max(...ys) + padding);
+
+            if (right - x < 140 || bottom - y < 120) {
+                targetFrame = null;
+                frameState.textContent = '框太小';
+                return;
+            }
+
+            targetFrame = { x, y, w: right - x, h: bottom - y };
+            frameState.textContent = '八字框已形成';
+        }
+
+        function smoothFrame() {
+            if (!targetFrame) {
+                colorFrame = colorFrame ? {
+                    x: colorFrame.x,
+                    y: colorFrame.y,
+                    w: colorFrame.w * 0.86,
+                    h: colorFrame.h * 0.86,
+                    fading: true
+                } : null;
+                if (colorFrame && (colorFrame.w < 8 || colorFrame.h < 8)) colorFrame = null;
+                return;
+            }
+            if (!colorFrame) {
+                colorFrame = { ...targetFrame };
+                return;
+            }
+            colorFrame.x += (targetFrame.x - colorFrame.x) * 0.25;
+            colorFrame.y += (targetFrame.y - colorFrame.y) * 0.25;
+            colorFrame.w += (targetFrame.w - colorFrame.w) * 0.25;
+            colorFrame.h += (targetFrame.h - colorFrame.h) * 0.25;
+            colorFrame.fading = false;
+        }
+
+        function renderVideo() {
+            if (video.readyState >= 2) {
+                vctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+                drawMirroredVideo(vctx, getFilter());
+
+                smoothFrame();
+                if (colorFrame && colorFrame.w > 10 && colorFrame.h > 10) {
+                    vctx.save();
+                    vctx.beginPath();
+                    vctx.rect(colorFrame.x, colorFrame.y, colorFrame.w, colorFrame.h);
+                    vctx.clip();
+                    drawMirroredVideo(vctx, 'none');
+                    vctx.restore();
+
+                    vctx.save();
+                    vctx.strokeStyle = colorFrame.fading ? 'rgba(56,189,248,0.28)' : 'rgba(56,189,248,0.95)';
+                    vctx.lineWidth = 3;
+                    vctx.shadowColor = '#38bdf8';
+                    vctx.shadowBlur = 18;
+                    vctx.strokeRect(colorFrame.x, colorFrame.y, colorFrame.w, colorFrame.h);
+                    vctx.restore();
+                }
+            }
+            requestAnimationFrame(renderVideo);
+        }
+
+        function updateDrawing(hand) {
+            if (!writingEnabled) {
+                isDrawing = false;
+                lastPen = null;
+                penState.textContent = '关闭';
+                return;
+            }
+
+            if (!hand) {
+                isDrawing = false;
+                lastPen = null;
+                penState.textContent = '已开启 / 抬起';
+                return;
+            }
+
+            const indexTip = hand[8];
+            const thumbTip = hand[4];
+            const dist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y, indexTip.z - thumbTip.z);
+            const pinching = dist < 0.055;
+            const pen = pointToScreen(indexTip);
+
+            if (pinching) {
+                penState.textContent = '书写中';
+                if (!isDrawing || !lastPen) {
+                    isDrawing = true;
+                    lastPen = pen;
+                    return;
+                }
+                dctx.save();
+                dctx.beginPath();
+                dctx.moveTo(lastPen.x, lastPen.y);
+                dctx.lineTo(pen.x, pen.y);
+                dctx.strokeStyle = '#22d3ee';
+                dctx.lineWidth = 7;
+                dctx.shadowColor = '#06b6d4';
+                dctx.shadowBlur = 16;
+                dctx.stroke();
+                dctx.restore();
+                lastPen = pen;
+            } else {
+                isDrawing = false;
+                lastPen = null;
+                penState.textContent = '已开启 / 抬起';
+            }
+        }
+
+        function drawHandHud(hands) {
+            hctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+            if (!hands.length) return;
+
+            const connections = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+            hands.forEach(hand => {
+                hctx.save();
+                hctx.strokeStyle = 'rgba(125,211,252,0.7)';
+                hctx.lineWidth = 2;
+                connections.forEach(([a, b]) => {
+                    const p1 = pointToScreen(hand[a]);
+                    const p2 = pointToScreen(hand[b]);
+                    hctx.beginPath();
+                    hctx.moveTo(p1.x, p1.y);
+                    hctx.lineTo(p2.x, p2.y);
+                    hctx.stroke();
+                });
+                hand.forEach((lm, i) => {
+                    const p = pointToScreen(lm);
+                    const special = i === 4 || i === 8;
+                    hctx.fillStyle = special ? '#34d399' : '#38bdf8';
+                    hctx.beginPath();
+                    hctx.arc(p.x, p.y, special ? 5 : 3, 0, Math.PI * 2);
+                    hctx.fill();
+                });
+                hctx.restore();
+            });
+        }
+
+        function onResults(results) {
+            frameCount++;
+            const now = performance.now();
+            if (now - fpsStart > 1000) {
+                fpsState.textContent = Math.round(frameCount * 1000 / (now - fpsStart));
+                frameCount = 0;
+                fpsStart = now;
+            }
+
+            latestHands = results.multiHandLandmarks || [];
+            updateColorFrame(latestHands);
+            updateDrawing(latestHands.length === 1 ? latestHands[0] : null);
+            drawHandHud(latestHands);
+
+            if (latestHands.length >= 2) {
+                gestureState.textContent = '双手检测中：请用拇指+食指形成两个八字角';
+            } else if (latestHands.length === 1) {
+                gestureState.textContent = writingEnabled ? '单手检测中：可捏合书写' : '单手检测中：书写模式关闭';
+            } else {
+                gestureState.textContent = '等待手势输入';
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        hands.onResults(onResults);
+
+        async function startCamera() {
+            if (cameraStarted) return;
+            cameraError.textContent = '';
+            overlay.style.display = 'flex';
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                cameraError.textContent = '摄像头 API 不可用，请确认使用 localhost / 127.0.0.1 或 HTTPS。';
+                return;
+            }
+
+            try {
+                cameraState.textContent = 'CONNECTING';
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        facingMode: 'user'
+                    },
+                    audio: false
+                });
+                video.srcObject = stream;
+                await new Promise((resolve) => {
+                    video.onloadedmetadata = resolve;
+                    if (video.readyState >= 1) resolve();
+                });
+                await video.play();
+                cameraStarted = true;
+                cameraState.textContent = 'ACTIVE';
+                overlay.style.display = 'none';
+                renderVideo();
+
+                let processing = false;
+                let lastDetect = 0;
+                async function detectLoop(ts) {
+                    if (!processing && video.readyState >= 2 && ts - lastDetect > 45) {
+                        processing = true;
+                        try {
+                            await hands.send({ image: video });
+                            lastDetect = ts;
+                        } catch (err) {
+                            console.error(err);
+                        }
+                        processing = false;
+                    }
+                    requestAnimationFrame(detectLoop);
+                }
+                requestAnimationFrame(detectLoop);
+            } catch (err) {
+                cameraStarted = false;
+                cameraState.textContent = 'FAILED';
+                cameraError.textContent = `${err.name}: 摄像头启动失败。请检查浏览器权限、系统摄像头权限，或是否被其他应用占用。`;
+            }
+        }
+
+        startBtn.addEventListener('click', startCamera);
+        overlayStartBtn.addEventListener('click', startCamera);
+        setTimeout(startCamera, 400);
+    </script>
+</body>
+</html>
